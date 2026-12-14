@@ -245,12 +245,20 @@ where
             capture.handshake_timeout_ms,
         ));
     }
-    let avoid_ext = capture.preferred == Some(CaptureProtocol::WlrScreencopy)
+    let protocols = connection.available_protocols().clone();
+    // Capture with the protocol the capture backend will select, so that an
+    // automatic choice of wlr-screencopy (direct frames) is honoured here too.
+    let selected = crate::desktop::portal::xdg_desktop::services::capture::CaptureDetector::select(
+        capture,
+        &crate::desktop::portal::xdg_desktop::services::capture::CaptureDetector::detect(
+            &protocols,
+        ),
+    );
+    let avoid_ext = matches!(selected, Ok(CaptureProtocol::WlrScreencopy))
         || capture
             .broken_protocols
             .contains(&CaptureProtocol::ExtImageCopyCapture);
     connection.set_force_wlr_screencopy(avoid_ext);
-    let protocols = connection.available_protocols().clone();
     let sources = connection.state().get_sources();
     Ok((connection, protocols, sources))
 }
