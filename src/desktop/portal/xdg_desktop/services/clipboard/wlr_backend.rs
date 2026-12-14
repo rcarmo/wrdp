@@ -32,6 +32,10 @@ pub struct WlrClipboardBackend {
     local_data: HashMap<String, Vec<u8>>,
     /// MIME types from our last SetSelection (for immediate read-back).
     local_mime_types: Vec<String>,
+    /// `SharedClipboardState::source_cancellations` when the local cache
+    /// was filled; a different value means another client owns the
+    /// selection now and the cache must not be served.
+    local_generation: u64,
 }
 
 impl WlrClipboardBackend {
@@ -45,6 +49,7 @@ impl WlrClipboardBackend {
             shared_clipboard,
             local_data: HashMap::new(),
             local_mime_types: Vec::new(),
+            local_generation: 0,
         }
     }
 }
@@ -74,6 +79,11 @@ impl ClipboardBackend for WlrClipboardBackend {
 
         self.local_mime_types.clone_from(&data.mime_types);
         self.local_data.clone_from(&data.data);
+        self.local_generation = self
+            .shared_clipboard
+            .lock()
+            .map(|shared| shared.source_cancellations)
+            .unwrap_or(u64::MAX);
 
         self.clipboard_tx
             .send(ClipboardCommand::SetSelection {
@@ -95,7 +105,12 @@ impl ClipboardBackend for WlrClipboardBackend {
 
     fn read_selection(&self, mime_type: &str) -> Result<Option<Vec<u8>>> {
         // Check local cache first
-        if let Some(data) = self.local_data.get(mime_type) {
+        // Serve it only while our own source still holds the selection.
+        let ours = self
+            .shared_clipboard
+            .lock()
+            .is_ok_and(|shared| shared.source_cancellations == self.local_generation);
+        if ours && let Some(data) = self.local_data.get(mime_type) {
             return Ok(Some(data.clone()));
         }
 
@@ -303,5 +318,25 @@ mod tests {
         let mut backend = make_test_backend();
         assert!(backend.write_done(1, true).is_ok());
         assert!(backend.write_done(2, false).is_ok());
+    }
+
+    #[test]
+    fn test_local_cache_not_served_after_source_cancelled() {
+        let (tx, _rx) = mpsc::channel();
+        let shared = Arc::new(Mutex::new(SharedClipboardState::default()));
+        let mut backend = WlrClipboardBackend::new(tx, Arc::clone(&shared));
+
+        backend
+            .set_clipboard(ClipboardData {
+                mime_types: vec!["text/plain".to_string()],
+                data: HashMap::from([("text/plain".to_string(), b"from-client".to_vec())]),
+            })
+            .unwrap();
+
+        // Another client takes the selection: our source is cancelled and
+        // the compositor no longer offers text/plain.
+        shared.lock().unwrap().source_cancellations += 1;
+
+        assert!(backend.read_selection("text/plain").unwrap().is_none());
     }
 }

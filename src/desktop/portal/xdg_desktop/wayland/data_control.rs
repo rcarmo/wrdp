@@ -153,6 +153,11 @@ pub struct SharedClipboardState {
     pub mime_types: Vec<String>,
     /// Serial number, incremented on each selection change.
     pub serial: u32,
+    /// Incremented each time our own data source is cancelled, i.e. when
+    /// another client takes the selection or it is cleared. Backends compare
+    /// it against the value seen at `set_clipboard` to tell whether their
+    /// local read-back cache still describes the current selection.
+    pub source_cancellations: u64,
     /// Change notification callback.
     ///
     /// Called on the event loop thread when selection changes.
@@ -375,6 +380,9 @@ impl DataControlState {
             source.destroy();
         }
         self.source_data.clear();
+        if let Ok(mut shared) = self.shared_state.lock() {
+            shared.source_cancellations += 1;
+        }
     }
 
     /// Handle the `finished` event on the device.
@@ -550,6 +558,7 @@ mod tests {
 
         assert!(state.current_source.is_none());
         assert!(state.source_data.is_empty());
+        assert_eq!(state.shared_state.lock().unwrap().source_cancellations, 1);
     }
 
     #[test]
