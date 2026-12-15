@@ -52,18 +52,10 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
           rustup default "$RUST_VERSION"
 
-      # v5 actions run on Node 24. Cache keys are lockfile-scoped and no build
-      # artifacts are uploaded, bounding retained Actions storage to Cargo cache.
-      - name: Restore bounded Cargo cache
-        uses: actions/cache@v5
-        with:
-          path: |
-            ${{ env.CARGO_HOME }}/registry
-            ${{ env.CARGO_HOME }}/git
-            ${{ env.CARGO_TARGET_DIR }}
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+      - name: Install pinned Oak Oil
+        run: |
+          make oak-oil
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Validate metadata and formatting
         run: |
@@ -74,11 +66,11 @@ jobs:
       - name: Check all default-feature targets
         run: cargo check --locked --all-targets
 
-      - name: Run library tests
-        run: cargo test --locked --lib -- --test-threads=1
+      - name: Run library tests through Oak Oil
+        run: cargo oil test --locked --lib -- --test-threads=1
 
-      - name: Build production binaries
-        run: cargo build --locked --bins
+      - name: Build production binaries through Oak Oil
+        run: cargo oil build --locked --bins
 
   compositor:
     name: Bundled compositor

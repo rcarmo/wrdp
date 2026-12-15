@@ -27,7 +27,7 @@ class DevelopmentPathsTests(unittest.TestCase):
         for name in ("CARGO_TARGET_DIR", "COMPOSITOR_BUILD_DIR", "GROUND_INIT_BUILD_ROOT"):
             env[name] = str(self.root / "build/fixture" / name.lower())
         for name in ("CARGO_HOME", "XDG_CACHE_HOME", "PYTHONPYCACHEPREFIX", "PIP_CACHE_DIR",
-                     "CCACHE_DIR", "SCCACHE_DIR", "BUN_INSTALL_CACHE_DIR", "npm_config_cache"):
+                     "CCACHE_DIR", "SCCACHE_DIR", "OAKOIL_HOME", "BUN_INSTALL_CACHE_DIR", "npm_config_cache"):
             env[name] = str(self.root / "cache" / name.lower())
         env["ASYNC_DIR"] = str(self.root / "runs/async/fixture")
         env["TEST_ROOT"] = str(self.root / "tests")
@@ -153,6 +153,7 @@ class DevelopmentPathsTests(unittest.TestCase):
         self.assertEqual(result["root"], str(self.root))
         self.assertTrue(Path(result["TMPDIR"]).is_relative_to(self.root / "runs"))
         self.assertEqual(result["TMPDIR"], result["TEMP"])
+        self.assertEqual(result["OAKOIL_HOME"], str(self.root / "cache/oakoil"))
         process = subprocess.run(["make", "--no-print-directory", "paths", "PROJECT_TMP_ROOT=relative/wrdp"],
                                  capture_output=True, text=True)
         self.assertNotEqual(process.returncode, 0)
@@ -165,6 +166,9 @@ class DevelopmentPathsTests(unittest.TestCase):
         self.assertEqual(values["PROJECT_TMP_ROOT"], str(self.root))
         self.assertEqual(values["TMPDIR"], str(self.root / "runs/ci/fixture-ci/tmp"))
         self.assertEqual(values["CARGO_HOME"], str(self.root / "cache/cargo"))
+        self.assertEqual(values["OAKOIL_HOME"], str(self.root / "cache/oakoil"))
+        self.assertEqual(values["OAKOIL_SYNC_STORE"], "1")
+        self.assertTrue(Path(values["OAKOIL_HOME"]).is_dir())
         self.assertTrue(Path(values["TMPDIR"]).is_dir())
         self.assertEqual(values["PROJECT_ORIGINAL_TMPDIR"], env.get("PROJECT_ORIGINAL_TMPDIR", env["TMPDIR"]))
         for category in ("cache", "build", "tests", "logs", "runs"):

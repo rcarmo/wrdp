@@ -63,6 +63,10 @@ If `.agents.local.md` exists, read it before making changes. It contains machine
 - Downloads and caches use `cache/<tool>/`: Cargo `CARGO_HOME`/`CARGO_HOME_DIR`,
   Python `PYTHONPYCACHEPREFIX` and `PIP_CACHE_DIR`, `XDG_CACHE_HOME`, `CCACHE_DIR`,
   `SCCACHE_DIR`, `BUN_INSTALL_CACHE_DIR`, and `npm_config_cache`.
+- Rust builds and test compilation use the pinned `cargo-oil` version in Make.
+  The plugin installs under project `CARGO_HOME`; `OAKOIL_HOME` is
+  `cache/oakoil`. Finish store writes before returning. CI does not retain
+  the build store or Cargo caches between runs.
 - Build output uses `build/<checkout-name>/{cargo-target,compositor,ground-init}`.
   Set distinct `WRDP_BUILD_ID` values for worktrees with the same basename.
 - Scratch uses `runs/make/<timestamp-pid>/tmp`. `TMPDIR`, `TMP` and `TEMP` agree;

@@ -11,6 +11,7 @@ SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
 RUST_VERSION ?= 1.94.0
+OAK_OIL_VERSION := 0.4.0
 FEATURES ?= default,vaapi
 # Snapshot before redirecting TMPDIR; inherited snapshots survive recursive Make.
 ifeq ($(origin PROJECT_ORIGINAL_TMPDIR),undefined)
@@ -78,6 +79,10 @@ PYTHONPYCACHEPREFIX := $(WRDP_TMP_ROOT)/cache/python/pycache
 PIP_CACHE_DIR := $(WRDP_TMP_ROOT)/cache/python/pip
 CCACHE_DIR := $(WRDP_TMP_ROOT)/cache/ccache
 SCCACHE_DIR := $(WRDP_TMP_ROOT)/cache/sccache
+OAKOIL_HOME := $(WRDP_TMP_ROOT)/cache/oakoil
+# Finish store writes before returning so completed tasks can clean scratch safely.
+export OAKOIL_HOME
+export OAKOIL_SYNC_STORE := 1
 BUN_INSTALL_CACHE_DIR := $(WRDP_TMP_ROOT)/cache/bun
 npm_config_cache := $(WRDP_TMP_ROOT)/cache/npm
 export PROJECT_TMP_ROOT WRDP_TMP_ROOT WRDP_BUILD_ID WRDP_RUN_ID WRDP_RUN_DIR WRDP_TMPDIR
@@ -85,6 +90,7 @@ export TMPDIR TMP TEMP CARGO_HOME CARGO_TARGET_DIR COMPOSITOR_BUILD_DIR
 export XDG_CACHE_HOME PYTHONPYCACHEPREFIX PIP_CACHE_DIR CCACHE_DIR SCCACHE_DIR
 export BUN_INSTALL_CACHE_DIR npm_config_cache GROUND_INIT_BUILD_ROOT WRDP_EVIDENCE_DIR ASYNC_DIR
 CARGO_ENV := TMPDIR='$(WRDP_TMPDIR)' CARGO_HOME='$(CARGO_HOME_DIR)' CARGO_TARGET_DIR='$(CARGO_TARGET_DIR)'
+CARGO_OIL = $(CARGO_ENV) PATH='$(CARGO_HOME_DIR)/bin:$(dir $(RUSTUP_BIN))':"$$PATH" $(CARGO) oil
 CARGO_COMMON := --features $(FEATURES)
 
 .PHONY: prepare-paths paths
@@ -95,7 +101,8 @@ paths: ## Print resolved development paths without building or creating director
 	@$(PYTHON) -B scripts/dev-paths.py show
 
 # Order-only prerequisite also covers recursive Make invocations and subprocesses.
-deps rustup-install rustup toolchain-check metadata fetch fmt fmt-fix check clippy test test-paths build build-release compositor-configure compositor-build provision-system provision-user validate-production async-start: | prepare-paths
+deps rustup-install rustup toolchain-check oak-oil metadata fetch fmt fmt-fix check clippy test test-paths build build-release compositor-configure compositor-build provision-system provision-user validate-production async-start: | prepare-paths
+test build build-release validate-production: | oak-oil
 
 .PHONY: test-paths
 test-paths: ## Run focused path/provisioning tests with retained Python CPU/heap profiles.
@@ -178,6 +185,10 @@ toolchain-check: ## Print the active pinned Rust toolchain versions.
 	$(RUSTUP_ENV) $(RUSTUP_BIN) run $(RUST_VERSION) rustfmt --version || true
 	$(RUSTUP_ENV) $(RUSTUP_BIN) run $(RUST_VERSION) cargo clippy --version || true
 
+.PHONY: oak-oil
+oak-oil: ## Install the pinned Cargo build executor into project scratch.
+	env -u CARGO_TARGET_DIR $(CARGO) install --locked --version '=$(OAK_OIL_VERSION)' --root '$(CARGO_HOME_DIR)' cargo-oil
+
 .PHONY: metadata
 metadata: ## Validate Cargo metadata and print package name/version/license.
 	$(CARGO_ENV) $(CARGO) metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name=="wrdp") | [.name,.version,.license] | @tsv'
@@ -203,16 +214,16 @@ clippy: ## Run clippy with the selected feature set.
 	$(CARGO_ENV) $(CARGO) clippy --lib --bins $(CARGO_COMMON)
 
 .PHONY: test
-test: ## Run Rust unit tests.
-	$(CARGO_ENV) $(CARGO) test --lib --bins $(CARGO_COMMON)
+test: ## Run Rust unit tests through Oak Oil.
+	$(CARGO_OIL) test --lib --bins $(CARGO_COMMON)
 
 .PHONY: build
-build: ## Build debug binaries.
-	$(CARGO_ENV) $(CARGO) build --bins $(CARGO_COMMON)
+build: ## Build debug binaries through Oak Oil.
+	$(CARGO_OIL) build --bins $(CARGO_COMMON)
 
 .PHONY: build-release
-build-release: ## Build optimized release binaries.
-	$(CARGO_ENV) $(CARGO) build --release --bins $(CARGO_COMMON)
+build-release: ## Build optimized release binaries through Oak Oil.
+	$(CARGO_OIL) build --release --bins $(CARGO_COMMON)
 
 .PHONY: smoke-help
 smoke-help: ## Smoke-test the already-built wrdp binary CLI. Run async-build first.
@@ -275,10 +286,10 @@ provision-user: ## Provision one user's preferences (PROVISION_USER=name; run as
 .PHONY: validate-production
 validate-production: metadata fmt ## Run release-oriented Rust and compositor gates.
 	$(CARGO_ENV) $(CARGO) check --locked --lib --bins --all-features
-	$(CARGO_ENV) $(CARGO) test --locked --lib --bins --all-features
+	$(CARGO_OIL) test --locked --lib --bins --all-features
 	$(CARGO_ENV) $(CARGO) check --locked --lib --bins --no-default-features
-	$(CARGO_ENV) $(CARGO) test --locked --lib --bins --no-default-features
-	$(CARGO_ENV) $(CARGO) build --locked --release --bins $(CARGO_COMMON)
+	$(CARGO_OIL) test --locked --lib --bins --no-default-features
+	$(CARGO_OIL) build --locked --release --bins $(CARGO_COMMON)
 	$(MAKE) compositor-build
 
 .PHONY: lifecycle
