@@ -29,7 +29,7 @@ def configured_paths() -> tuple[Path, dict[str, Path]]:
         "WRDP_RUN_DIR", "WRDP_TMPDIR", "TMPDIR", "TMP", "TEMP", "CARGO_HOME",
         "CARGO_TARGET_DIR", "COMPOSITOR_BUILD_DIR", "GROUND_INIT_BUILD_ROOT",
         "XDG_CACHE_HOME", "PYTHONPYCACHEPREFIX", "PIP_CACHE_DIR", "CCACHE_DIR",
-        "SCCACHE_DIR", "BUN_INSTALL_CACHE_DIR", "npm_config_cache", "ASYNC_DIR",
+        "SCCACHE_DIR", "OAKOIL_HOME", "BUN_INSTALL_CACHE_DIR", "npm_config_cache", "ASYNC_DIR",
         "TEST_ROOT", "LOG_ROOT",
     )}
     resolved_root = root.resolve()

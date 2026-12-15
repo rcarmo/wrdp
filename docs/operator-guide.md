@@ -33,7 +33,7 @@ sudo make provision-system
 sudo make provision-user PROVISION_USER="$USER"
 ```
 
-Use `make build-release` and the corresponding `release/` paths for an optimized deployment. Keep the daemon and bundled compositor from the same source revision.
+`make build`, `make test` and `make build-release` install the pinned Oak Oil plugin on first use and use it to compile Rust. `make paths` lists the Cargo target directory and the Oak Oil store (`OAKOIL_HOME`). For an optimized deployment, use `make build-release` and install the binaries from that target directory’s `release/` subdirectory. Keep the daemon and bundled compositor from the same source revision.
 
 ## Initial configuration
 
