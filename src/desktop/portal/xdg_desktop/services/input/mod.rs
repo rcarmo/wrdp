@@ -245,6 +245,9 @@ pub struct WlrConfig {
 
     /// XKB layout used by the virtual keyboard (for example `us` or `pt`).
     pub keyboard_layout: String,
+
+    /// XKB options used by the virtual keyboard (for example `ctrl:nocaps`).
+    pub keyboard_options: String,
 }
 
 impl Default for WlrConfig {
@@ -254,6 +257,7 @@ impl Default for WlrConfig {
             wayland_socket_path: None,
             expected_wayland_peer_uid: None,
             keyboard_layout: "us".into(),
+            keyboard_options: String::new(),
         }
     }
 }
