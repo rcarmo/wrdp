@@ -1218,6 +1218,28 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    fn temp_config(root: &Path) -> SesmanConfig {
+        let runtime = root.join("runtime");
+        let mut config = SesmanConfig {
+            state_dir: root.join("state"),
+            log_dir: root.join("logs"),
+            // Defaults may resolve to the live desktop's XDG_RUNTIME_DIR.
+            cleanup_paths: vec![
+                runtime.join(MANAGED_WAYLAND_SOCKET),
+                runtime.join(MANAGED_WAYLAND_LOCK),
+            ],
+            cleanup_globs: Vec::new(),
+            xdg_runtime_dir: runtime,
+            ..SesmanConfig::default()
+        };
+        for component in &mut config.components {
+            if let ReadinessCheck::UnixSocket { path } = &mut component.readiness {
+                *path = config.xdg_runtime_dir.join(MANAGED_WAYLAND_SOCKET);
+            }
+        }
+        config
+    }
+
     #[test]
     fn default_paths_are_scoped_to_the_effective_user() {
         let config = SesmanConfig::default();
@@ -1379,10 +1401,7 @@ mod tests {
     #[test]
     fn incomplete_registry_is_not_reported_healthy() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let config = temp_config(temp.path());
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
         let manager = SessionManager::new(config.clone());
@@ -1398,10 +1417,7 @@ mod tests {
     #[test]
     fn unbind_single_client_reconciles_stale_count() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let config = temp_config(temp.path());
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
         let manager = SessionManager::new(config.clone());
@@ -1431,11 +1447,8 @@ mod tests {
             .spawn()
             .expect("spawn sleep component");
 
-        let mut config = SesmanConfig::default();
+        let mut config = temp_config(temp.path());
         config.user = user;
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
         config.components = vec![ComponentConfig {
             name: MANAGED_COMPOSITOR_COMPONENT.to_string(),
             command: "/bin/sleep".to_string(),
@@ -1483,10 +1496,7 @@ mod tests {
     #[test]
     fn disconnect_marks_idle_when_last_client_leaves() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let config = temp_config(temp.path());
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
         let manager = SessionManager::new(config.clone());
@@ -1504,10 +1514,7 @@ mod tests {
     #[test]
     fn reconcile_after_daemon_restart_zeroes_stale_clients_and_sets_deadline() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let mut config = temp_config(temp.path());
         config.idle_timeout_ms = 60_000;
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
@@ -1529,10 +1536,7 @@ mod tests {
     #[test]
     fn reconcile_after_daemon_restart_stops_overdue_idle_session() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let mut config = temp_config(temp.path());
         config.idle_timeout_ms = 1;
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
@@ -1550,10 +1554,7 @@ mod tests {
     #[test]
     fn disconnect_decrements_active_clients_without_marking_idle_until_zero() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let config = temp_config(temp.path());
         fs::create_dir_all(&config.state_dir).expect("state dir");
 
         let manager = SessionManager::new(config.clone());
@@ -1587,12 +1588,8 @@ mod tests {
             .trim()
             .to_string();
 
-        let mut config = SesmanConfig::default();
+        let mut config = temp_config(temp.path());
         config.user = user;
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
-        config.cleanup_paths = vec![config.xdg_runtime_dir.join(MANAGED_WAYLAND_SOCKET)];
         config.components = vec![ComponentConfig {
             name: MANAGED_COMPOSITOR_COMPONENT.to_string(),
             command: "/bin/sleep".to_string(),
@@ -1659,11 +1656,8 @@ mod tests {
             .to_string();
         let child_pid_path = temp.path().join("child.pid");
 
-        let mut config = SesmanConfig::default();
+        let mut config = temp_config(temp.path());
         config.user = user;
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
         config.stop_timeout_ms = 1_000;
         config.components = vec![ComponentConfig {
             name: "shell-tree".to_string(),
@@ -1704,10 +1698,7 @@ mod tests {
             .spawn()
             .expect("spawn sleep component");
 
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let mut config = temp_config(temp.path());
         config.components = vec![ComponentConfig {
             name: "sleep".to_string(),
             command: "/bin/sleep".to_string(),
@@ -1761,12 +1752,8 @@ mod tests {
             .trim()
             .to_string();
 
-        let mut config = SesmanConfig::default();
+        let mut config = temp_config(temp.path());
         config.user = user;
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
-        config.cleanup_paths = vec![config.xdg_runtime_dir.join(MANAGED_WAYLAND_SOCKET)];
         config.start_timeout_ms = 2_000;
         config.stop_timeout_ms = 500;
         config.components = vec![ComponentConfig {
@@ -1823,12 +1810,14 @@ mod tests {
     #[test]
     fn cleanup_idle_stops_expired_idle_session() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let mut config = SesmanConfig::default();
-        config.state_dir = temp.path().join("state");
-        config.log_dir = temp.path().join("logs");
-        config.xdg_runtime_dir = temp.path().join("runtime");
+        let mut config = temp_config(temp.path());
         config.idle_timeout_ms = 1;
         fs::create_dir_all(&config.state_dir).expect("state dir");
+        fs::create_dir_all(&config.xdg_runtime_dir).expect("runtime dir");
+        let socket = config.xdg_runtime_dir.join(MANAGED_WAYLAND_SOCKET);
+        let lock = config.xdg_runtime_dir.join(MANAGED_WAYLAND_LOCK);
+        fs::write(&socket, b"").expect("stale socket path");
+        fs::write(&lock, b"").expect("stale lock path");
 
         let manager = SessionManager::new(config.clone());
         let mut state = SessionState::new(&config);
@@ -1837,6 +1826,8 @@ mod tests {
         manager.write_state(&state).expect("write state");
 
         assert!(manager.cleanup_idle().expect("cleanup idle"));
+        assert!(!socket.exists());
+        assert!(!lock.exists());
         assert_eq!(
             manager.status().expect("status").health,
             SessionHealth::Missing
