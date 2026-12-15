@@ -195,7 +195,11 @@ impl WlrInputBackend {
 
         // Initialize XKB keymap for keysym-to-keycode conversion and
         // virtual keyboard keymap setup.
-        Self::init_xkb(&mut state, &config.keyboard_layout)?;
+        Self::init_xkb(
+            &mut state,
+            &config.keyboard_layout,
+            &config.keyboard_options,
+        )?;
 
         Ok(Self {
             connection,
@@ -211,7 +215,7 @@ impl WlrInputBackend {
     ///
     /// Creates a default "us" layout keymap. The serialized keymap string
     /// is stored for passing to virtual keyboards via memfd.
-    fn init_xkb(state: &mut WlrState, layout: &str) -> Result<()> {
+    fn init_xkb(state: &mut WlrState, layout: &str, options: &str) -> Result<()> {
         use xkbcommon::xkb;
 
         let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
@@ -222,7 +226,7 @@ impl WlrInputBackend {
             "",     // model (empty = default)
             layout, // configured XKB layout
             "",     // variant (empty = default)
-            None,   // options
+            (!options.is_empty()).then(|| options.to_string()),
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
         .ok_or_else(|| {
@@ -233,8 +237,9 @@ impl WlrInputBackend {
         let xkb_state = xkb::State::new(&keymap);
 
         tracing::info!(
-            "XKB keymap initialized (layout={}, {} bytes)",
+            "XKB keymap initialized (layout={}, options={}, {} bytes)",
             layout,
+            options,
             keymap_string.len()
         );
 
@@ -853,7 +858,7 @@ mod tests {
     #[test]
     fn test_xkb_initialization() {
         let mut state = WlrState::default();
-        WlrInputBackend::init_xkb(&mut state, "us").expect("XKB init should succeed");
+        WlrInputBackend::init_xkb(&mut state, "us", "").expect("XKB init should succeed");
 
         let xkb = state.xkb.as_ref().expect("XKB data should be set");
         assert!(
@@ -868,9 +873,24 @@ mod tests {
     }
 
     #[test]
+    fn test_xkb_options_apply_to_keymap() {
+        let mut state = WlrState::default();
+        WlrInputBackend::init_xkb(&mut state, "us", "ctrl:nocaps").unwrap();
+
+        let keymap = &state.xkb.as_ref().unwrap().keymap;
+        // Caps Lock is evdev KEY_CAPSLOCK (58), XKB keycode 66.
+        let syms = keymap.key_get_syms_by_level(xkbcommon::xkb::Keycode::new(66), 0, 0);
+        assert_eq!(
+            syms.first().map(|sym| sym.raw()),
+            Some(0xffe3), // XKB_KEY_Control_L
+            "ctrl:nocaps should turn Caps Lock into Control"
+        );
+    }
+
+    #[test]
     fn test_keysym_to_keycode_via_xkb() {
         let mut state = WlrState::default();
-        WlrInputBackend::init_xkb(&mut state, "us").unwrap();
+        WlrInputBackend::init_xkb(&mut state, "us", "").unwrap();
 
         let xkb_data = state.xkb.as_ref().unwrap();
         let keymap = &xkb_data.keymap;

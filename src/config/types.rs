@@ -160,6 +160,11 @@ pub struct InputConfig {
     /// Keyboard layout ("auto" or XKB layout name)
     pub keyboard_layout: String,
 
+    /// XKB options for the virtual keyboard, comma-separated as in
+    /// `XKB_DEFAULT_OPTIONS` (for example `ctrl:nocaps`). Empty for none.
+    #[serde(default)]
+    pub keyboard_options: String,
+
     /// Enable touch input support
     pub enable_touch: bool,
 
@@ -177,6 +182,7 @@ impl Default for InputConfig {
     fn default() -> Self {
         Self {
             keyboard_layout: "auto".to_string(),
+            keyboard_options: String::new(),
             enable_touch: false,
             cjk_paste_fallback: true,
         }

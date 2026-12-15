@@ -66,6 +66,10 @@ impl PortalStartupSettings {
             "auto" => "us".into(),
             layout => layout.to_string(),
         };
+        input
+            .wlr
+            .keyboard_options
+            .clone_from(&config.input.keyboard_options);
 
         if let Some(value) = environment.get("XDP_GENERIC_CAPTURE_PROTOCOL") {
             capture.preferred = capture_protocol(value)?;
@@ -135,6 +139,7 @@ mod tests {
         config.capture.allow_fallback = false;
         config.capture.handshake_timeout_ms = 2300;
         config.clipboard.protocol = "wlr".into();
+        config.input.keyboard_options = "ctrl:nocaps".into();
 
         let settings = PortalStartupSettings::resolve(&config, &HashMap::new()).unwrap();
         assert_eq!(
@@ -148,6 +153,7 @@ mod tests {
             Some(ClipboardProtocol::WlrDataControl)
         );
         assert_eq!(settings.input.preferred, InputProtocol::WlrVirtualInput);
+        assert_eq!(settings.input.wlr.keyboard_options, "ctrl:nocaps");
     }
 
     #[test]
