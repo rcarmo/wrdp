@@ -100,7 +100,19 @@ impl CaptureDetector {
                 }
             }
         } else {
-            // No explicit preference -- auto-detect (ext preferred over wlr)
+            // No explicit preference -- auto-detect. Only the wlr-screencopy
+            // backend can deliver frames through the direct frame channel;
+            // the ext backend always creates PipeWire streams. So a direct
+            // frame consumer prefers wlr, which needs no PipeWire daemon.
+            if prefs.direct_frame_channel && wlr_usable {
+                tracing::debug!(
+                    "Auto-selected capture protocol for direct frames: {}",
+                    CaptureProtocol::WlrScreencopy
+                );
+                return Ok(CaptureProtocol::WlrScreencopy);
+            }
+
+            // Otherwise ext is preferred over wlr
             if ext_usable {
                 tracing::debug!(
                     "Auto-selected capture protocol: {}",
@@ -169,6 +181,36 @@ mod tests {
             wlr_screencopy: true,
         };
         let prefs = CapturePreference::default();
+
+        let selected = CaptureDetector::select(&prefs, &available).unwrap();
+        assert_eq!(selected, CaptureProtocol::ExtImageCopyCapture);
+    }
+
+    #[test]
+    fn test_auto_select_prefers_wlr_for_direct_frames() {
+        let available = AvailableCaptureProtocols {
+            ext_image_copy_capture: true,
+            wlr_screencopy: true,
+        };
+        let prefs = CapturePreference {
+            direct_frame_channel: true,
+            ..CapturePreference::default()
+        };
+
+        let selected = CaptureDetector::select(&prefs, &available).unwrap();
+        assert_eq!(selected, CaptureProtocol::WlrScreencopy);
+    }
+
+    #[test]
+    fn test_auto_select_direct_frames_uses_ext_without_wlr() {
+        let available = AvailableCaptureProtocols {
+            ext_image_copy_capture: true,
+            wlr_screencopy: false,
+        };
+        let prefs = CapturePreference {
+            direct_frame_channel: true,
+            ..CapturePreference::default()
+        };
 
         let selected = CaptureDetector::select(&prefs, &available).unwrap();
         assert_eq!(selected, CaptureProtocol::ExtImageCopyCapture);
