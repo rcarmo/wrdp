@@ -79,9 +79,7 @@ If `.agents.local.md` exists, read it before making changes. It contains machine
   scratch; raw logs/profiles in any path are deleted after analysis.
 - Installed `RUSTUP_HOME_DIR` and `RUSTUP_BIN` are durable toolchains, separate
   from the disposable Cargo registry/git cache. Do not relocate or delete them.
-- Keep only concise conclusions and intentional release receipts in .local/evidence; raw profiles and disposable logs must be deleted after analysis. Async job status/locks remain intact while active.
-
-- Cleanup validates ownership/symlinks and checks direct/async active jobs. Delete completed disposable cache/build/run/profile/log data immediately after use; keep concise conclusions only. Never stop jobs merely to clean, remove active files, installed toolchains, source, durable assets or another project. PID guards alone cannot detect arbitrary externally launched processes.
+- Keep only concise conclusions and intentional release receipts in `.local/evidence`.
 - Installed `/run/user/<uid>/wrdp`, user home/config/Downloads and wallpaper
   caches are product runtime state, not development output. Keep their existing
   ownership and atomic-update rules. User provisioning gives child processes a
@@ -89,6 +87,20 @@ If `.agents.local.md` exists, read it before making changes. It contains machine
 - Vendored ground-init build actions require an explicit `root` or
   `GROUND_INIT_BUILD_ROOT`; WRDP Make supplies the project build path. There is
   no implicit home-directory build fallback.
+
+## Post-merge cleanup
+
+- After merging, use `git worktree remove` to remove clean task worktrees. Keep
+  the primary checkout and any worktree with local changes, unmerged work, or
+  running jobs.
+- When all task worktrees are finished, delete their disposable caches and build
+  artifacts, including Cargo caches and the Oak Oil store. Clear any caches and
+  build artifacts created by the task’s completed CI runs. Remove raw profiles
+  and disposable logs as soon as analysis is complete.
+- Verify path ownership and check for symlinks and active direct or async jobs
+  before deleting anything. PID guards alone cannot detect arbitrary external
+  jobs. Preserve active files and locks, source, installed toolchains,
+  credentials, product runtime data, release assets, and other projects’ files.
 
 ## Commits
 
