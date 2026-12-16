@@ -118,6 +118,9 @@ pub enum ClipboardCommand {
         mime_types: Vec<String>,
         /// Data for each MIME type (written to fd on `send` event).
         data: HashMap<String, Vec<u8>>,
+        /// Id from [`SharedClipboardState::begin_local_selection`], recorded
+        /// as owned once the source holding this selection is installed.
+        selection_id: u64,
     },
     /// Update source data for a MIME type without re-creating the source.
     ///
@@ -153,11 +156,44 @@ pub struct SharedClipboardState {
     pub mime_types: Vec<String>,
     /// Serial number, incremented on each selection change.
     pub serial: u32,
+    /// Last id handed out by [`Self::begin_local_selection`].
+    next_selection_id: u64,
+    /// Local selection requested by a backend whose source the Wayland
+    /// thread has not installed yet.
+    pending_selection: Option<u64>,
+    /// Local selection whose source the Wayland thread installed and that
+    /// still holds the compositor selection.
+    owned_selection: Option<u64>,
     /// Change notification callback.
     ///
     /// Called on the event loop thread when selection changes.
     /// Typically captures a tokio channel sender for async notification.
     pub on_change: Option<Arc<dyn Fn(Vec<String>) + Send + Sync>>,
+}
+
+impl SharedClipboardState {
+    /// Start a local selection: returns its id, pending until the Wayland
+    /// thread installs its source.
+    pub fn begin_local_selection(&mut self) -> u64 {
+        self.next_selection_id += 1;
+        self.pending_selection = Some(self.next_selection_id);
+        self.next_selection_id
+    }
+
+    /// Whether the local selection `id` is still ours: requested and not yet
+    /// installed, or installed and not cancelled since. Backends serve their
+    /// read-back cache only while this holds.
+    pub fn is_local_selection(&self, id: u64) -> bool {
+        self.pending_selection == Some(id) || self.owned_selection == Some(id)
+    }
+
+    /// Forget a pending local selection whose command never reached the
+    /// Wayland thread.
+    pub fn abandon_local_selection(&mut self, id: u64) {
+        if self.pending_selection == Some(id) {
+            self.pending_selection = None;
+        }
+    }
 }
 
 // === Data control state ===
@@ -185,6 +221,8 @@ pub struct DataControlState {
     current_offer: Option<DataControlOffer>,
     /// The data source we created for SetSelection (if any).
     current_source: Option<DataControlSource>,
+    /// Selection id of `current_source`.
+    current_selection_id: Option<u64>,
     /// Data cached for our source's `send` events.
     source_data: HashMap<String, Vec<u8>>,
     /// Pending offer being built up (between data_offer and selection events).
@@ -200,6 +238,7 @@ impl Default for DataControlState {
             device: None,
             current_offer: None,
             current_source: None,
+            current_selection_id: None,
             source_data: HashMap::new(),
             pending_offer: None,
             shared_state: Arc::new(Mutex::new(SharedClipboardState::default())),
@@ -375,6 +414,47 @@ impl DataControlState {
             source.destroy();
         }
         self.source_data.clear();
+        self.release_selection();
+    }
+
+    /// Mark the selection of the current source as no longer ours.
+    ///
+    /// Only the selection installed by this thread is released, so a source
+    /// cancelled before a newer `SetSelection` is processed does not
+    /// invalidate the selection that is still pending.
+    fn release_selection(&mut self) {
+        if let Some(id) = self.current_selection_id.take()
+            && let Ok(mut shared) = self.shared_state.lock()
+            && shared.owned_selection == Some(id)
+        {
+            shared.owned_selection = None;
+        }
+    }
+
+    /// Record that the source for selection `id` holds the selection now.
+    fn own_selection(&mut self, id: u64) {
+        self.current_selection_id = Some(id);
+        if let Ok(mut shared) = self.shared_state.lock() {
+            shared.owned_selection = Some(id);
+            if shared.pending_selection == Some(id) {
+                shared.pending_selection = None;
+            }
+        }
+    }
+
+    /// Do the selection bookkeeping of a successful [`Self::set_selection`]
+    /// without a compositor.
+    #[cfg(test)]
+    pub(crate) fn install_selection_for_test(&mut self, id: u64) {
+        self.release_selection();
+        self.own_selection(id);
+    }
+
+    /// Record that the source for selection `id` could not be installed.
+    fn fail_selection(&self, id: u64) {
+        if let Ok(mut shared) = self.shared_state.lock() {
+            shared.abandon_local_selection(id);
+        }
     }
 
     /// Handle the `finished` event on the device.
@@ -394,6 +474,12 @@ impl DataControlState {
             source.destroy();
         }
         self.source_data.clear();
+        // Without a device no selection of ours can be set or kept, so a
+        // pending one is dropped as well.
+        self.release_selection();
+        if let Ok(mut shared) = self.shared_state.lock() {
+            shared.pending_selection = None;
+        }
     }
 
     /// Process a SetSelection command.
@@ -404,12 +490,14 @@ impl DataControlState {
         &mut self,
         mime_types: &[String],
         data: HashMap<String, Vec<u8>>,
+        selection_id: u64,
         qh: &QueueHandle<WaylandState>,
     ) {
         // Destroy the existing source before replacing it
         if let Some(source) = self.current_source.take() {
             source.destroy();
         }
+        self.release_selection();
 
         let new_source = match &self.manager {
             Some(DataControlManager::Ext(mgr)) => {
@@ -420,6 +508,7 @@ impl DataControlState {
             }
             None => {
                 tracing::error!("Cannot set selection: manager not bound");
+                self.fail_selection(selection_id);
                 return;
             }
         };
@@ -442,6 +531,7 @@ impl DataControlState {
                     "Cannot set selection: device/source protocol mismatch or no device"
                 );
                 new_source.destroy();
+                self.fail_selection(selection_id);
                 return;
             }
         }
@@ -453,6 +543,7 @@ impl DataControlState {
 
         self.source_data = data;
         self.current_source = Some(new_source);
+        self.own_selection(selection_id);
     }
 
     /// Process a ReceiveFromOffer command.
@@ -550,6 +641,74 @@ mod tests {
 
         assert!(state.current_source.is_none());
         assert!(state.source_data.is_empty());
+    }
+
+    #[test]
+    fn test_source_cancelled_releases_owned_selection() {
+        let mut state = DataControlState::default();
+        let id = state.shared_state.lock().unwrap().begin_local_selection();
+        state.own_selection(id);
+        assert!(state.shared_state.lock().unwrap().is_local_selection(id));
+
+        state.on_source_cancelled();
+
+        assert!(!state.shared_state.lock().unwrap().is_local_selection(id));
+    }
+
+    #[test]
+    fn test_old_source_cancelled_keeps_pending_selection() {
+        // A backend requests a new selection while the source of the
+        // previous one is still installed; that source is cancelled before
+        // the Wayland thread processes the new SetSelection.
+        let mut state = DataControlState::default();
+        let old = state.shared_state.lock().unwrap().begin_local_selection();
+        state.own_selection(old);
+        let new = state.shared_state.lock().unwrap().begin_local_selection();
+
+        state.on_source_cancelled();
+
+        let shared = state.shared_state.lock().unwrap();
+        assert!(!shared.is_local_selection(old));
+        assert!(shared.is_local_selection(new));
+    }
+
+    #[test]
+    fn test_installing_new_selection_releases_previous() {
+        let mut state = DataControlState::default();
+        let old = state.shared_state.lock().unwrap().begin_local_selection();
+        state.own_selection(old);
+        let new = state.shared_state.lock().unwrap().begin_local_selection();
+
+        state.install_selection_for_test(new);
+
+        let shared = state.shared_state.lock().unwrap();
+        assert!(!shared.is_local_selection(old));
+        assert!(shared.is_local_selection(new));
+        assert_eq!(shared.pending_selection, None);
+    }
+
+    #[test]
+    fn test_failed_selection_is_not_local() {
+        let state = DataControlState::default();
+        let id = state.shared_state.lock().unwrap().begin_local_selection();
+
+        state.fail_selection(id);
+
+        assert!(!state.shared_state.lock().unwrap().is_local_selection(id));
+    }
+
+    #[test]
+    fn test_device_finished_drops_pending_and_owned_selection() {
+        let mut state = DataControlState::default();
+        let owned = state.shared_state.lock().unwrap().begin_local_selection();
+        state.own_selection(owned);
+        let pending = state.shared_state.lock().unwrap().begin_local_selection();
+
+        state.on_device_finished();
+
+        let shared = state.shared_state.lock().unwrap();
+        assert!(!shared.is_local_selection(owned));
+        assert!(!shared.is_local_selection(pending));
     }
 
     #[test]

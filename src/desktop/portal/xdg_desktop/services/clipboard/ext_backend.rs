@@ -41,6 +41,9 @@ pub struct ExtClipboardBackend {
     local_data: HashMap<String, Vec<u8>>,
     /// MIME types from our last SetSelection (for immediate read-back).
     local_mime_types: Vec<String>,
+    /// Selection id of the local cache: served only while
+    /// `SharedClipboardState::is_local_selection` holds for it.
+    local_selection: Option<u64>,
 }
 
 impl ExtClipboardBackend {
@@ -54,6 +57,7 @@ impl ExtClipboardBackend {
             shared_clipboard,
             local_data: HashMap::new(),
             local_mime_types: Vec::new(),
+            local_selection: None,
         }
     }
 }
@@ -84,14 +88,24 @@ impl ClipboardBackend for ExtClipboardBackend {
         // Cache locally for immediate read-back
         self.local_mime_types.clone_from(&data.mime_types);
         self.local_data.clone_from(&data.data);
+        let selection_id = self
+            .shared_clipboard
+            .lock()
+            .map_err(|e| PortalError::Wayland(format!("Clipboard state poisoned: {e}")))?
+            .begin_local_selection();
+        self.local_selection = Some(selection_id);
 
         // Send command to event loop to create data control source
         self.clipboard_tx
             .send(ClipboardCommand::SetSelection {
                 mime_types: data.mime_types,
                 data: data.data,
+                selection_id,
             })
             .map_err(|e| {
+                if let Ok(mut shared) = self.shared_clipboard.lock() {
+                    shared.abandon_local_selection(selection_id);
+                }
                 PortalError::Wayland(format!("Failed to send SetSelection command: {e}"))
             })?;
 
@@ -106,7 +120,13 @@ impl ClipboardBackend for ExtClipboardBackend {
 
     fn read_selection(&self, mime_type: &str) -> Result<Option<Vec<u8>>> {
         // Check if we have locally cached data (from our own SetSelection)
-        if let Some(data) = self.local_data.get(mime_type) {
+        // Serve it only while our own source still holds the selection.
+        let ours = self.local_selection.is_some_and(|id| {
+            self.shared_clipboard
+                .lock()
+                .is_ok_and(|shared| shared.is_local_selection(id))
+        });
+        if ours && let Some(data) = self.local_data.get(mime_type) {
             return Ok(Some(data.clone()));
         }
 
@@ -248,6 +268,7 @@ fn read_pipe_data(read_fd: OwnedFd) -> Result<Option<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::portal::xdg_desktop::wayland::data_control::DataControlState;
 
     fn make_test_backend() -> ExtClipboardBackend {
         let (tx, _rx) = mpsc::channel();
@@ -342,5 +363,95 @@ mod tests {
         // Verify the callback is registered
         let shared = shared.lock().unwrap();
         assert!(shared.on_change.is_some());
+    }
+
+    fn backend_with_local_copy() -> (
+        ExtClipboardBackend,
+        DataControlState,
+        mpsc::Receiver<ClipboardCommand>,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let state = DataControlState::default();
+        let mut backend = ExtClipboardBackend::new(tx, Arc::clone(&state.shared_state));
+        backend
+            .set_clipboard(ClipboardData {
+                mime_types: vec!["text/plain".to_string()],
+                data: HashMap::from([("text/plain".to_string(), b"from-client".to_vec())]),
+            })
+            .unwrap();
+        (backend, state, rx)
+    }
+
+    #[test]
+    fn test_local_cache_served_while_set_selection_pending() {
+        let (backend, _state, _rx) = backend_with_local_copy();
+
+        let data = backend.read_selection("text/plain").unwrap();
+        assert_eq!(data.as_deref(), Some(&b"from-client"[..]));
+    }
+
+    #[test]
+    fn test_local_cache_not_served_after_source_cancelled() {
+        let (backend, mut state, rx) = backend_with_local_copy();
+        let ClipboardCommand::SetSelection { selection_id, .. } = rx.try_recv().unwrap() else {
+            panic!("expected SetSelection");
+        };
+        state.install_selection_for_test(selection_id);
+
+        // Another client takes the selection: our source is cancelled and
+        // the compositor no longer offers text/plain.
+        state.on_source_cancelled();
+
+        assert!(backend.read_selection("text/plain").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_local_cache_not_served_after_device_finished() {
+        let (backend, mut state, _rx) = backend_with_local_copy();
+
+        state.on_device_finished();
+
+        assert!(backend.read_selection("text/plain").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_local_cache_not_served_after_installed_device_finished() {
+        let (backend, mut state, rx) = backend_with_local_copy();
+        let ClipboardCommand::SetSelection { selection_id, .. } = rx.try_recv().unwrap() else {
+            panic!("expected SetSelection");
+        };
+        state.install_selection_for_test(selection_id);
+
+        state.on_device_finished();
+
+        assert!(backend.read_selection("text/plain").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_previous_source_cancel_keeps_new_local_cache() {
+        // The source of an earlier selection is cancelled after the backend
+        // requested a new one but before the Wayland thread installed it.
+        let (mut backend, mut state, rx) = backend_with_local_copy();
+        let ClipboardCommand::SetSelection { selection_id, .. } = rx.try_recv().unwrap() else {
+            panic!("expected SetSelection");
+        };
+        state.install_selection_for_test(selection_id);
+        backend
+            .set_clipboard(ClipboardData {
+                mime_types: vec!["text/plain".to_string()],
+                data: HashMap::from([("text/plain".to_string(), b"newer".to_vec())]),
+            })
+            .unwrap();
+        let ClipboardCommand::SetSelection { selection_id, .. } = rx.try_recv().unwrap() else {
+            panic!("expected SetSelection");
+        };
+
+        state.on_source_cancelled();
+        let data = backend.read_selection("text/plain").unwrap();
+        assert_eq!(data.as_deref(), Some(&b"newer"[..]));
+
+        state.install_selection_for_test(selection_id);
+        let data = backend.read_selection("text/plain").unwrap();
+        assert_eq!(data.as_deref(), Some(&b"newer"[..]));
     }
 }

@@ -834,10 +834,17 @@ impl WaylandConnection {
     fn process_clipboard_commands(&mut self, clipboard_rx: &mpsc::Receiver<ClipboardCommand>) {
         while let Ok(cmd) = clipboard_rx.try_recv() {
             match cmd {
-                ClipboardCommand::SetSelection { mime_types, data } => {
-                    self.state
-                        .data_control
-                        .set_selection(&mime_types, data, &self.queue_handle);
+                ClipboardCommand::SetSelection {
+                    mime_types,
+                    data,
+                    selection_id,
+                } => {
+                    self.state.data_control.set_selection(
+                        &mime_types,
+                        data,
+                        selection_id,
+                        &self.queue_handle,
+                    );
                 }
                 ClipboardCommand::UpdateSourceData { mime_type, data } => {
                     self.state.data_control.update_source_data(mime_type, data);
