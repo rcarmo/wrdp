@@ -60,6 +60,13 @@ At minimum, review:
 - display resize and resolution limits. Initial negotiation and later Display Control requests use the same policy. WRDP verifies the realized compositor mode and matching capture frame before publishing a size.
 - EGFX software/hardware encoding policy and `hardware_encoding.vaapi_device`.
 - `video.cursor_mode`; managed sessions normally hide the captured compositor cursor and let the RDP client render its local pointer.
+- `input.keyboard_layout` and `input.keyboard_options`. RDP keys go through WRDP's virtual keyboard, whose keymap WRDP builds itself, so XKB options set in the compositor do not apply to them. Set them here instead, comma-separated as in `XKB_DEFAULT_OPTIONS`; empty means none:
+
+  ```ini
+  [input]
+  keyboard_layout=auto
+  keyboard_options=ctrl:nocaps
+  ```
 
 Validate before restart:
 
