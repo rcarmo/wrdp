@@ -54,7 +54,9 @@ impl CaptureDetector {
     /// 1. Skip protocols listed in `broken_protocols`
     /// 2. If a preferred protocol is specified, try it first
     /// 3. If preferred is unavailable and fallback is allowed, try the alternative
-    /// 4. If no preference, auto-detect (ext preferred, wlr fallback)
+    /// 4. If no preference, auto-detect: wlr when frames go through the
+    ///    direct frame channel (only wlr delivers them there, without a
+    ///    PipeWire daemon), otherwise ext preferred, wlr fallback
     /// 5. If nothing works, return an error
     pub fn select(
         prefs: &CapturePreference,
