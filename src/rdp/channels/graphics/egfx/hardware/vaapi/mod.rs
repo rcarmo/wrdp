@@ -497,7 +497,18 @@ impl VaapiEncoder {
         sps.write_bit(false); // nal_hrd_parameters_present_flag
         sps.write_bit(false); // vcl_hrd_parameters_present_flag
         sps.write_bit(false); // pic_struct_present_flag
-        sps.write_bit(false); // bitstream_restriction_flag
+        // Declare that frames are never reordered. Without this, a decoder
+        // must assume reordering up to the level's DPB size and may hold
+        // decoded frames back until later ones arrive; frames are only sent
+        // when the screen changes, so the display can lag behind input.
+        sps.write_bit(true); // bitstream_restriction_flag
+        sps.write_bit(true); // motion_vectors_over_pic_boundaries_flag
+        sps.write_ue(0); // max_bytes_per_pic_denom
+        sps.write_ue(0); // max_bits_per_mb_denom
+        sps.write_ue(16); // log2_max_mv_length_horizontal
+        sps.write_ue(16); // log2_max_mv_length_vertical
+        sps.write_ue(0); // max_num_reorder_frames
+        sps.write_ue(1); // max_dec_frame_buffering (= max_num_ref_frames)
         let sps = annex_b_nal(0x67, sps.finish_rbsp());
 
         let qp = match self.preset {
@@ -915,7 +926,7 @@ impl VaapiEncoder {
         let vui_fields = H264VuiFields::new(
             0,  // aspect_ratio_info_present_flag
             1,  // timing_info_present_flag
-            0,  // bitstream_restriction_flag
+            1,  // bitstream_restriction_flag (no reordering; see build_parameter_sets)
             16, // log2_max_mv_length_horizontal
             16, // log2_max_mv_length_vertical
             0,  // fixed_frame_rate_flag
