@@ -8,6 +8,7 @@ use std::{
     fs::OpenOptions,
     os::unix::io::{AsFd, OwnedFd},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use gbm::{BufferObject, BufferObjectFlags, Device, Format};
@@ -320,6 +321,12 @@ pub struct ActiveCapture {
     pub dmabuf_disabled: bool,
     /// Whether we've received `buffer_done` (v3) for the current frame.
     pub buffer_done_received: bool,
+    /// Whether a frame of this capture has been copied. The first copy must
+    /// not wait for damage: the consumer needs the current screen even when
+    /// nothing changes after the capture starts.
+    pub have_frame: bool,
+    /// When the pending copy started waiting for damage, if it is waiting.
+    pub damage_wait_since: Option<Instant>,
     /// If set, this is a one-shot screenshot capture. The reply channel
     /// receives the pixel data when the frame is ready, and the capture
     /// is removed (no next-frame loop).
@@ -412,6 +419,8 @@ impl ScreencopyState {
             pending_dmabuf_format: None,
             dmabuf_disabled: false,
             buffer_done_received: false,
+            have_frame: false,
+            damage_wait_since: None,
             screenshot_reply: None,
         };
 
@@ -457,6 +466,8 @@ impl ScreencopyState {
             pending_dmabuf_format: None,
             dmabuf_disabled: false,
             buffer_done_received: false,
+            have_frame: false,
+            damage_wait_since: None,
             screenshot_reply: Some(reply),
         };
 
@@ -574,7 +585,8 @@ impl ScreencopyState {
                 }
             }
             if let (Some(frame), Some(buf)) = (&capture.pending_frame, &capture.dmabuf_buffer) {
-                frame.copy(&buf.buffer);
+                capture.damage_wait_since =
+                    copy_frame(frame, &buf.buffer, capture.have_frame).then(Instant::now);
                 return;
             }
         }
@@ -608,7 +620,8 @@ impl ScreencopyState {
             }
         }
         if let (Some(frame), Some(buf)) = (&capture.pending_frame, &capture.shm_buffer) {
-            frame.copy(&buf.buffer);
+            capture.damage_wait_since =
+                copy_frame(frame, &buf.buffer, capture.have_frame).then(Instant::now);
         }
     }
 
@@ -665,7 +678,12 @@ impl ScreencopyState {
             }
         };
         let (data, width, height, stride, format_raw, is_screenshot) = match pixels {
-            Ok(pixels) => pixels,
+            Ok(pixels) => {
+                if let Some(capture) = self.captures.get_mut(&node_id) {
+                    capture.have_frame = true;
+                }
+                pixels
+            }
             Err(e) => {
                 tracing::warn!(node_id, error = %e, "DMA-BUF read failed; retrying through SHM");
                 self.request_next_frame(node_id, qh);
@@ -763,6 +781,55 @@ impl ScreencopyState {
         let cursor = i32::from(capture.cursor_overlay);
         let frame = manager.capture_output(cursor, &capture.output, qh, node_id);
         capture.pending_frame = Some(frame);
+    }
+
+    /// Replace copies that have waited for damage for `interval` or longer
+    /// with immediate copies, so that an unchanged screen is still sent once
+    /// per `interval`. A frame consumer that starts (or restarts) after the
+    /// screen last changed would otherwise get no frame at all.
+    pub fn refresh_idle_captures(&mut self, qh: &QueueHandle<WaylandState>, interval: Duration) {
+        let due: Vec<u32> = self
+            .captures
+            .iter()
+            .filter(|(_, capture)| {
+                capture
+                    .damage_wait_since
+                    .is_some_and(|since| since.elapsed() >= interval)
+            })
+            .map(|(node_id, _)| *node_id)
+            .collect();
+        for node_id in due {
+            if let Some(capture) = self.captures.get_mut(&node_id) {
+                capture.damage_wait_since = None;
+                capture.have_frame = false;
+                if let Some(frame) = capture.pending_frame.take() {
+                    frame.destroy();
+                }
+            }
+            self.request_next_frame(node_id, qh);
+        }
+    }
+}
+
+/// Copy a frame into `buffer`, waiting for damage when asked and the
+/// compositor can.
+///
+/// The next frame is requested as soon as one is ready, so a plain `copy`
+/// makes the compositor repaint and copy the whole output on every refresh,
+/// even when nothing changed. `copy_with_damage` (version 2) holds the copy
+/// until part of the output changes, so an idle screen costs almost nothing;
+/// [`ScreencopyState::refresh_idle_captures`] still sends a frame now and
+/// then, for consumers that start after the last change.
+/// Returns whether the copy waits for damage.
+fn copy_frame(frame: &ZwlrScreencopyFrameV1, buffer: &WlBuffer, wait_for_damage: bool) -> bool {
+    use wayland_client::Proxy;
+
+    if wait_for_damage && frame.version() >= 2 {
+        frame.copy_with_damage(buffer);
+        true
+    } else {
+        frame.copy(buffer);
+        false
     }
 }
 

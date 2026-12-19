@@ -674,6 +674,11 @@ impl WaylandConnection {
                 self.state.ext_capture.stop_capture(node_id);
             }
 
+            // Send an unchanged screen now and then (see refresh_idle_captures)
+            self.state
+                .screencopy
+                .refresh_idle_captures(&self.queue_handle, std::time::Duration::from_secs(1));
+
             // Read new events from the Wayland socket into the internal buffer,
             // then dispatch them to handlers. prepare_read() + read_events()
             // is required — dispatch_pending() alone only processes events
