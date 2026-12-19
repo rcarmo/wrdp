@@ -329,3 +329,7 @@ cast_precision_loss = "allow"
 [patch.crates-io]
 # IronRDP is consumed through direct git dependencies above. Do not add broad
 # redirects here unless a transitive dependency actually requires one.
+# cros-libva 0.0.13 does not build against libva 2.23 or later (missing
+# VAEncPictureParameterBufferVP9 fields); the fix (chromeos/cros-libva#37)
+# is not on crates.io yet. Drop this once a release has it.
+cros-libva = { git = "https://github.com/chromeos/cros-libva", rev = "59384456ac2ae78c0c3e5515f41ef1efd9b802cf" }
