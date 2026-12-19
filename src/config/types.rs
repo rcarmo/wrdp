@@ -161,7 +161,8 @@ pub struct InputConfig {
     pub keyboard_layout: String,
 
     /// XKB options for the virtual keyboard, comma-separated as in
-    /// `XKB_DEFAULT_OPTIONS` (for example `ctrl:nocaps`). Empty for none.
+    /// `XKB_DEFAULT_OPTIONS` (for example `ctrl:nocaps`). Empty uses
+    /// libxkbcommon's defaults, including `XKB_DEFAULT_OPTIONS` if set.
     #[serde(default)]
     pub keyboard_options: String,
 
