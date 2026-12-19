@@ -238,6 +238,16 @@ mod tests {
         assert_eq!(g.should_encode_frame(0.01), EncodingDecision::EncodeNow);
     }
     #[test]
+    fn balanced_timeout_preserves_deferred_small_damage() {
+        let mut g = LatencyGovernor::new(LatencyMode::Balanced);
+        assert_eq!(g.should_encode_frame(0.001), EncodingDecision::Skip);
+
+        std::thread::sleep(Duration::from_millis(40));
+
+        assert_eq!(g.should_encode_frame(0.0), EncodingDecision::EncodeTimeout);
+        assert_eq!(g.metrics().frames_encoded, 1);
+    }
+    #[test]
     fn quality_batches() {
         let mut g = LatencyGovernor::new(LatencyMode::Quality);
         assert_eq!(g.should_encode_frame(0.02), EncodingDecision::WaitForMore);
